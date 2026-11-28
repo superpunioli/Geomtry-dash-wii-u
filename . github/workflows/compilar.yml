@@ -7,11 +7,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Instalar SDL2
-        run: dkp-pacman -Syu --noconfirm && dkp-pacman -S wiiu-sdl2 wiiu-sdl2_mixer wiiu-sdl2_image --noconfirm
+        run: dkp-pacman -Syu --noconfirm && dkp-pacman -S wiiu-sdl2 wiiu-sdl2_image wiiu-sdl2_mixer wiiu-romfs --noconfirm
       - name: Compilar
         run: export DEVKITPRO=/opt/devkitpro && export DEVKITPPC=/opt/devkitpro/devkitPPC && export WUT_ROOT=/opt/devkitpro/wut && make
       - name: Subir ejecutable
         uses: actions/upload-artifact@v4
         with:
           name: GeometryDash-WiiU
-          path: GeometryDash.rpx
+          path: |
+            *.wuhb
+            *.rpx
