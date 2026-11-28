@@ -1,11 +1,7 @@
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_image.h>
 #include <SDL2/SDL_mixer.h>
-#include <zlib.h>
 #include <vector>
-#include <string>
-#include <fstream>
-#include <sstream>
 #include <cmath>
 
 // --- CONFIGURACION GENERAL ---
@@ -68,128 +64,89 @@ SDL_Texture* cargarTextura(SDL_Renderer* renderer, const char* ruta) {
     return tex;
 }
 
-// --- DECODIFICADOR BASE64 URL-SAFE + XOR 11 (NIVELES OFICIALES GD) ---
-std::vector<unsigned char> base64_decode_gd(const std::string& in) {
-    std::string chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::vector<int> T(256, -1);
-    for (int i = 0; i < 64; i++) T[chars[i]] = i;
-    T['-'] = 62;
-    T['_'] = 63;
-
-    std::vector<unsigned char> out;
-    int val = 0, valb = -8;
-    for (unsigned char c : in) {
-        if (T[c] == -1) continue;
-        val = (val << 6) + T[c];
-        valb += 6;
-        if (valb >= 0) {
-            out.push_back((unsigned char)((val >> valb) & 0xFF));
-            valb -= 8;
-        }
-    }
-
-    // Quitar cifrado XOR 11 de RobTop
-    for (size_t i = 0; i < out.size(); i++) {
-        out[i] ^= 11;
-    }
-    return out;
-}
-
-// --- DESCOMPRESOR GZIP / ZLIB ---
-std::string descomprimir_gmd(const std::vector<unsigned char>& comprimido) {
-    if (comprimido.empty()) return "";
-    z_stream strm{};
-    strm.next_in = (Bytef*)comprimido.data();
-    strm.avail_in = comprimido.size();
-
-    if (inflateInit2(&strm, 16 + MAX_WBITS) != Z_OK) return "";
-
-    std::string salida;
-    char buffer;
-    int ret;
-    do {
-        strm.next_out = (Bytef*)buffer;
-        strm.avail_out = sizeof(buffer);
-        ret = inflate(&strm, Z_NO_FLUSH);
-        if (salida.size() < strm.total_out) {
-            salida.append(buffer, strm.total_out - salida.size());
-        }
-    } while (ret == Z_OK);
-
-    inflateEnd(&strm);
-    return salida;
-}
-
-// --- CARGADOR DE NIVELES .GMD ---
-bool cargar_nivel_gmd(const char* rutaArchivo) {
-    std::ifstream file(rutaArchivo);
-    if (!file.is_open()) return false;
-
-    std::stringstream ss;
-    ss << file.rdbuf();
-    std::string contenido = ss.str();
-
-    size_t posK4 = contenido.find("<k>k4</k>");
-    if (posK4 != std::string::npos) {
-        size_t sStart = contenido.find("<s>", posK4);
-        size_t sEnd = contenido.find("</s>", sStart);
-        if (sStart != std::string::npos && sEnd != std::string::npos) {
-            contenido = contenido.substr(sStart + 3, sEnd - (sStart + 3));
-        }
-    }
-
-    std::string datosNivel = contenido;
-    if (contenido.find(';') == std::string::npos) {
-        auto bytes = base64_decode_gd(contenido);
-        datosNivel = descomprimir_gmd(bytes);
-    }
-
-    if (datosNivel.empty()) return false;
-
+// --- MAPA COMPLETO DE BACK ON TRACK (0% A 100%) ---
+void cargar_mapa_back_on_track() {
     nivel.clear();
-    std::stringstream objStream(datosNivel);
-    std::string item;
+    auto add = [](int col, int row, ObjectType t) {
+        nivel.push_back({col * GRID_SIZE, GROUND_Y - (row + 1) * GRID_SIZE, t, false});
+    };
 
-    while (std::getline(objStream, item, ';')) {
-        if (item.empty()) continue;
+    // === FASE 1: CUBO INICIAL (0% - 25%) ===
+    add(16, 0, OBJ_SPIKE);
+    add(24, 0, OBJ_SPIKE);
+    
+    // Primer Pad Amarillo y plataformas elevadas
+    add(32, 0, OBJ_BLOCK); add(33, 0, OBJ_BLOCK);
+    add(33, 1, OBJ_PAD);
+    add(38, 3, OBJ_BLOCK); add(39, 3, OBJ_BLOCK); add(40, 3, OBJ_BLOCK);
+    add(44, 2, OBJ_BLOCK); add(45, 2, OBJ_BLOCK);
+    add(49, 1, OBJ_BLOCK); add(50, 1, OBJ_BLOCK);
 
-        std::stringstream propStream(item);
-        std::string claveStr, valorStr;
-        int objID = 0;
-        float gdX = 0.0f, gdY = 0.0f;
+    // Segundo tramo con Pads en cadena
+    add(58, 0, OBJ_SPIKE); add(59, 0, OBJ_SPIKE);
+    add(66, 0, OBJ_PAD);
+    add(71, 2, OBJ_BLOCK); add(72, 2, OBJ_BLOCK);
+    add(72, 3, OBJ_PAD);
+    add(77, 5, OBJ_BLOCK); add(78, 5, OBJ_BLOCK); add(79, 5, OBJ_BLOCK);
+    add(84, 3, OBJ_BLOCK); add(85, 3, OBJ_BLOCK);
+    add(90, 0, OBJ_SPIKE); add(91, 0, OBJ_SPIKE);
 
-        while (std::getline(propStream, claveStr, ',') && std::getline(propStream, valorStr, ',')) {
-            int clave = 0;
-            try { clave = std::stoi(claveStr); } catch (...) { continue; }
-            try {
-                if (clave == 1) objID = std::stoi(valorStr);
-                else if (clave == 2) gdX = std::stof(valorStr);
-                else if (clave == 3) gdY = std::stof(valorStr);
-            } catch (...) { continue; }
-        }
+    // === FASE 2: ENTRADA A LA NAVE (25% - 45%) ===
+    add(100, 0, OBJ_SHIP_PORTAL);
 
-        if (objID <= 0) continue;
+    // Pilares superior e inferior de la nave
+    add(110, 0, OBJ_BLOCK); add(110, 1, OBJ_BLOCK);
+    add(116, 6, OBJ_BLOCK); add(116, 7, OBJ_BLOCK);
+    add(122, 0, OBJ_BLOCK); add(122, 1, OBJ_BLOCK); add(122, 2, OBJ_BLOCK);
+    add(128, 5, OBJ_BLOCK); add(128, 6, OBJ_BLOCK); add(128, 7, OBJ_BLOCK);
+    add(135, 0, OBJ_BLOCK); add(135, 1, OBJ_BLOCK);
+    add(135, 6, OBJ_BLOCK); add(135, 7, OBJ_BLOCK);
+    add(143, 2, OBJ_BLOCK); add(144, 2, OBJ_BLOCK);
+    add(151, 5, OBJ_BLOCK); add(152, 5, OBJ_BLOCK);
 
-        float worldX = gdX * 2.0f;
-        float worldY = GROUND_Y - (gdY * 2.0f);
-        if (worldY > GROUND_Y - GRID_SIZE) worldY = GROUND_Y - GRID_SIZE;
+    // === FASE 3: CUBO CON ORBES Y ESCALERAS (45% - 75%) ===
+    add(162, 0, OBJ_CUBE_PORTAL);
 
-        if (objID == 8 || objID == 39 || objID == 103) {
-            nivel.push_back({worldX, worldY, OBJ_SPIKE, false});
-        } else if (objID == 35 || objID == 140) {
-            nivel.push_back({worldX, worldY, OBJ_PAD, false});
-        } else if (objID == 36 || objID == 141) {
-            nivel.push_back({worldX, worldY, OBJ_ORB, false});
-        } else if (objID == 13) {
-            nivel.push_back({worldX, worldY, OBJ_SHIP_PORTAL, false});
-        } else if (objID == 12) {
-            nivel.push_back({worldX, worldY, OBJ_CUBE_PORTAL, false});
-        } else {
-            nivel.push_back({worldX, worldY, OBJ_BLOCK, false});
-        }
-    }
+    add(170, 0, OBJ_SPIKE);
+    add(176, 0, OBJ_BLOCK); add(177, 0, OBJ_BLOCK);
+    add(181, 1, OBJ_BLOCK); add(182, 1, OBJ_BLOCK);
+    add(186, 2, OBJ_BLOCK); add(187, 2, OBJ_BLOCK);
+    
+    // Salto con Orbe Amarillo
+    add(192, 2, OBJ_ORB);
+    add(196, 2, OBJ_BLOCK); add(197, 2, OBJ_BLOCK); add(198, 2, OBJ_BLOCK);
+    add(198, 3, OBJ_SPIKE);
 
-    return !nivel.empty();
+    // Doble Orbe
+    add(205, 1, OBJ_ORB);
+    add(210, 2, OBJ_ORB);
+    add(215, 3, OBJ_BLOCK); add(216, 3, OBJ_BLOCK);
+    add(221, 1, OBJ_BLOCK); add(222, 1, OBJ_BLOCK);
+    add(222, 2, OBJ_PAD);
+    add(228, 4, OBJ_BLOCK); add(229, 4, OBJ_BLOCK); add(230, 4, OBJ_BLOCK);
+
+    // === FASE 4: SEGUNDA NAVE FINAL (75% - 90%) ===
+    add(240, 0, OBJ_SHIP_PORTAL);
+
+    add(248, 0, OBJ_BLOCK); add(248, 1, OBJ_BLOCK); add(248, 2, OBJ_BLOCK);
+    add(255, 5, OBJ_BLOCK); add(255, 6, OBJ_BLOCK); add(255, 7, OBJ_BLOCK);
+    add(262, 1, OBJ_BLOCK); add(263, 1, OBJ_BLOCK);
+    add(269, 4, OBJ_BLOCK); add(270, 4, OBJ_BLOCK);
+    add(276, 0, OBJ_BLOCK); add(276, 1, OBJ_BLOCK);
+    add(276, 6, OBJ_BLOCK); add(276, 7, OBJ_BLOCK);
+
+    // === FASE 5: RECTA FINAL CUBO (90% - 100%) ===
+    add(286, 0, OBJ_CUBE_PORTAL);
+
+    add(294, 0, OBJ_SPIKE); add(295, 0, OBJ_SPIKE);
+    add(302, 0, OBJ_PAD);
+    add(307, 2, OBJ_BLOCK); add(308, 2, OBJ_BLOCK);
+    add(312, 3, OBJ_ORB);
+    add(317, 4, OBJ_BLOCK); add(318, 4, OBJ_BLOCK); add(319, 4, OBJ_BLOCK);
+    add(326, 0, OBJ_SPIKE); add(327, 0, OBJ_SPIKE);
+    add(335, 0, OBJ_PAD);
+    // Portal final (meta)
+    add(345, 0, OBJ_CUBE_PORTAL);
 }
 
 void reiniciar_nivel() {
@@ -218,7 +175,7 @@ int main(int argc, char* argv[]) {
     Mix_Init(MIX_INIT_MP3 | MIX_INIT_OGG);
     Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048);
 
-    SDL_Window* window = SDL_CreateWindow("GD - Back on Track (.gmd)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
+    SDL_Window* window = SDL_CreateWindow("GD - Back on Track", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
     SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 
     // 1. CARGAR CUBO Y NAVE (2 CAPAS)
@@ -241,11 +198,7 @@ int main(int argc, char* argv[]) {
     // 2. CARGAR MUSICA
     musicaNivel = Mix_LoadMUS("/storage/emulated/0/songs/BackOnTrack.mp3");
 
-    // 3. CARGAR EL ARCHIVO .GMD DESDE TU CARPETA NIVELES
-    if (!cargar_nivel_gmd("/storage/emulated/0/niveles/BackOnTrack.gmd.txt")) {
-        nivel.push_back({15 * GRID_SIZE, GROUND_Y - GRID_SIZE, OBJ_SPIKE, false});
-    }
-
+    cargar_mapa_back_on_track();
     reiniciar_nivel();
 
     bool running = true;
@@ -269,6 +222,12 @@ int main(int argc, char* argv[]) {
         // --- AVANCE ---
         cameraX += MOVE_SPEED;
         float worldPlayerX = cameraX + playerX;
+
+        // Reiniciar al llegar al final del nivel (columna 350)
+        if (worldPlayerX > 350 * GRID_SIZE) {
+            reiniciar_nivel();
+            continue;
+        }
 
         // --- FISICAS DEL JUGADOR ---
         if (!isShipMode) {
@@ -311,22 +270,23 @@ int main(int argc, char* argv[]) {
         }
 
         // --- COLISIONES ---
+        for (auto& obj : nivel) {
+            if (obj.x < worldPlayerX - 200 || obj.x > worldPlayerX + 200) continue;
+
+            if (obj.type == OBJ_SPIKE) {
+                if (hayColision(worldPlayerX + 12, playerY + 12, GRID_SIZE - 24, GRID_SIZE - 24,
+                                obj.x + 18, obj.y + 18, GRID_SIZE - 36, GRID_SIZE - 24)) {
+                    reiniciar_nivel();
+                    break;
+                }
+            }
+            else if (obj.type == OBJ_BLOCK) {
+                if (hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y, GRID_SIZE, GRID_SIZE)) {
+                    if (playerVelY >= 0 && (playerY + GRID_SIZE - playerVelY) <= obj.y + 15) {
+                        playerY = obj.y - GRID_SIZE;
+                        playerVelY = 0.0f;
+                        isGrounded = true;
 Usa el código con precaución.
-for (auto& obj : nivel) {
-if (obj.x < worldPlayerX - 200 || obj.x > worldPlayerX + 200) continue;
-if (obj.type == OBJ_SPIKE) {
-if (hayColision(worldPlayerX + 12, playerY + 12, GRID_SIZE - 24, GRID_SIZE - 24,
-obj.x + 18, obj.y + 18, GRID_SIZE - 36, GRID_SIZE - 24)) {
-reiniciar_nivel();
-break;
-}
-}
-else if (obj.type == OBJ_BLOCK) {
-if (hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y, GRID_SIZE, GRID_SIZE)) {
-if (playerVelY >= 0 && (playerY + GRID_SIZE - playerVelY) <= obj.y + 15) {
-playerY = obj.y - GRID_SIZE;
-playerVelY = 0.0f;
-isGrounded = true;
 if (!isShipMode) playerAngle = std::round(playerAngle / 90.0f) * 90.0f;
 } else if (!isShipMode) {
 reiniciar_nivel();
@@ -360,11 +320,20 @@ isShipMode = false;
 }
 }
 }
-// --- DIBUJADO ---
-SDL_SetRenderDrawColor(renderer, 30, 110, 220, 255);
+// --- DIBUJADO CON CAMBIO DE COLOR POR FASE ---
+int colActual = (int)(worldPlayerX / GRID_SIZE);
+if (colActual < 100) {
+SDL_SetRenderDrawColor(renderer, 30, 110, 220, 255);  // Fase 1: Azul clasico
+} else if (colActual < 162) {
+SDL_SetRenderDrawColor(renderer, 110, 40, 190, 255);  // Fase 2 (Nave): Morado
+} else if (colActual < 240) {
+SDL_SetRenderDrawColor(renderer, 210, 80, 40, 255);   // Fase 3 (Orbes): Naranja
+} else {
+SDL_SetRenderDrawColor(renderer, 25, 130, 180, 255);  // Fase Final: Azul turquesa
+}
 SDL_RenderClear(renderer);
 // Suelo
-SDL_SetRenderDrawColor(renderer, 15, 60, 140, 255);
+SDL_SetRenderDrawColor(renderer, 15, 45, 110, 255);
 SDL_Rect groundRect = {0, (int)GROUND_Y, SCREEN_WIDTH, SCREEN_HEIGHT - (int)GROUND_Y};
 SDL_RenderFillRect(renderer, &groundRect);
 SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
@@ -459,4 +428,4 @@ Mix_Quit();
 IMG_Quit();
 SDL_Quit();
 return 0;
->
+}
