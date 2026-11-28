@@ -68,8 +68,8 @@ SDL_Texture* cargarTextura(SDL_Renderer* renderer, const char* ruta) {
     return tex;
 }
 
-// --- DECODIFICADOR BASE64 URL-SAFE PARA ARCHIVOS .GMD ---
-std::vector<unsigned char> base64_decode(const std::string& in) {
+// --- DECODIFICADOR BASE64 URL-SAFE + XOR 11 (NIVELES OFICIALES GD) ---
+std::vector<unsigned char> base64_decode_gd(const std::string& in) {
     std::string chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::vector<int> T(256, -1);
     for (int i = 0; i < 64; i++) T[chars[i]] = i;
@@ -87,17 +87,22 @@ std::vector<unsigned char> base64_decode(const std::string& in) {
             valb -= 8;
         }
     }
+
+    // Quitar cifrado XOR 11 de RobTop
+    for (size_t i = 0; i < out.size(); i++) {
+        out[i] ^= 11;
+    }
     return out;
 }
 
-// --- DESCOMPRESOR ZLIB / RAW DEFLATE ---
+// --- DESCOMPRESOR GZIP / ZLIB ---
 std::string descomprimir_gmd(const std::vector<unsigned char>& comprimido) {
     if (comprimido.empty()) return "";
     z_stream strm{};
     strm.next_in = (Bytef*)comprimido.data();
     strm.avail_in = comprimido.size();
 
-    if (inflateInit2(&strm, -MAX_WBITS) != Z_OK) return "";
+    if (inflateInit2(&strm, 16 + MAX_WBITS) != Z_OK) return "";
 
     std::string salida;
     char buffer;
@@ -135,7 +140,7 @@ bool cargar_nivel_gmd(const char* rutaArchivo) {
 
     std::string datosNivel = contenido;
     if (contenido.find(';') == std::string::npos) {
-        auto bytes = base64_decode(contenido);
+        auto bytes = base64_decode_gd(contenido);
         datosNivel = descomprimir_gmd(bytes);
     }
 
@@ -306,10 +311,9 @@ int main(int argc, char* argv[]) {
         }
 
         // --- COLISIONES ---
-        for (auto& obj : nivel) {
-            if (obj.x < worldPlayerX - 200 || obj.x > worldPlayerX + 200) continue;
-
-
+Usa el código con precaución.
+for (auto& obj : nivel) {
+if (obj.x < worldPlayerX - 200 || obj.x > worldPlayerX + 200) continue;
 if (obj.type == OBJ_SPIKE) {
 if (hayColision(worldPlayerX + 12, playerY + 12, GRID_SIZE - 24, GRID_SIZE - 24,
 obj.x + 18, obj.y + 18, GRID_SIZE - 36, GRID_SIZE - 24)) {
@@ -455,4 +459,4 @@ Mix_Quit();
 IMG_Quit();
 SDL_Quit();
 return 0;
-}
+>
