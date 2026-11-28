@@ -41,6 +41,16 @@ playerY += playerVelocityY;
     isGrounded = true;
      }
 }
+void cargar_icon_kit() {
+    kitCubos[0].base    = IMG_LoadTexture(renderer, "sd:/wiiu/apps/GeometryDash/cubo1_base.png");
+    kitCubos[0].detalle = IMG_LoadTexture(renderer, "sd:/wiiu/apps/GeometryDash/cubo1_detalle.png");
+
+    kitCubos[1].base    = IMG_LoadTexture(renderer, "sd:/wiiu/apps/GeometryDash/cubo2_base.png");
+    kitCubos[1].detalle = IMG_LoadTexture(renderer, "sd:/wiiu/apps/GeometryDash/cubo2_detalle.png");
+
+    kitCubos[2].base    = IMG_LoadTexture(renderer, "sd:/wiiu/apps/GeometryDash/cubo3_base.png");
+    kitCubos[2].detalle = IMG_LoadTexture(renderer, "sd:/wiiu/apps/GeometryDash/cubo3_detalle.png");
+}
 void player_jump() {
   if (isGrounded) {
     playerVelocityY = jumpForce;
