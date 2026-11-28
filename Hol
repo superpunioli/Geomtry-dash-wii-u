@@ -280,3 +280,52 @@ int main(int argc, char* argv[]) {
 
             SDL_Rect dst = {(int)screenX, (int)obj.y, (int)GRID_SIZE, (int)GRID_SIZE};
             SDL_Texture* texActual = nullptr;
+
+Usa el código con precaución.
+switch (obj.type) {
+case OBJ_BLOCK: texActual = texBloque; SDL_SetRenderDrawColor(renderer, 20, 20, 40, 255); break;
+case OBJ_SPIKE: texActual = texPincho; SDL_SetRenderDrawColor(renderer, 220, 40, 40, 255); break;
+case OBJ_PAD:   texActual = texPad;    SDL_SetRenderDrawColor(renderer, 255, 220, 0, 255); break;
+case OBJ_ORB:   texActual = texOrbe;   SDL_SetRenderDrawColor(renderer, 255, 240, 50, 255); break;
+case OBJ_SHIP_PORTAL:
+case OBJ_CUBE_PORTAL:
+texActual = texPortal;
+dst.y -= GRID_SIZE;
+dst.h = GRID_SIZE * 3;
+SDL_SetRenderDrawColor(renderer, obj.type == OBJ_SHIP_PORTAL ? 255 : 50, 80, 200, 255);
+break;
+}
+// Si cargaste la imagen PNG la dibuja; si falta alguna, dibuja un cuadro de color para que no falle
+if (texActual != nullptr) {
+SDL_RenderCopy(renderer, texActual, nullptr, &dst);
+} else {
+SDL_RenderFillRect(renderer, &dst);
+}
+}
+// Dibujar Jugador (Cubo o Nave) con rotación
+SDL_Rect playerRect = {(int)playerX, (int)playerY, (int)GRID_SIZE, (int)GRID_SIZE};
+SDL_Texture* texJugador = isShipMode ? texNave : texCubo;
+if (texJugador != nullptr) {
+SDL_RenderCopyEx(renderer, texJugador, nullptr, &playerRect, playerAngle, nullptr, SDL_FLIP_NONE);
+} else {
+SDL_SetRenderDrawColor(renderer, 50, 255, 50, 255);
+SDL_RenderFillRect(renderer, &playerRect);
+}
+SDL_RenderPresent(renderer);
+}
+// Limpieza
+Mix_FreeMusic(musicaNivel);
+SDL_DestroyTexture(texCubo);
+SDL_DestroyTexture(texNave);
+SDL_DestroyTexture(texBloque);
+SDL_DestroyTexture(texPincho);
+SDL_DestroyTexture(texPad);
+SDL_DestroyTexture(texOrbe);
+SDL_DestroyTexture(texPortal);
+SDL_DestroyRenderer(renderer);
+SDL_DestroyWindow(window);
+Mix_CloseAudio();
+IMG_Quit();
+SDL_Quit();
+return 0;
+}
