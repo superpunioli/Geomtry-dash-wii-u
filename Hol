@@ -43,7 +43,8 @@ bool isShipMode = false;
 float cameraX = 0.0f;
 
 // --- RECURSOS (TEXTURAS Y AUDIO) ---
-SDL_Texture* texCubo = nullptr;
+SDL_Texture* texCubo1 = nullptr;
+SDL_Texture* texCubo2 = nullptr;
 SDL_Texture* texNave = nullptr;
 SDL_Texture* texBloque = nullptr;
 SDL_Texture* texPincho = nullptr;
@@ -66,7 +67,6 @@ SDL_Texture* cargarTextura(SDL_Renderer* renderer, const char* ruta) {
 // --- CONSTRUCCIÓN DEL NIVEL (BACK ON TRACK) ---
 void cargar_mapa_back_on_track() {
     nivel.clear();
-    // Helper: columna (col) y fila desde el suelo (row: 0 = suelo)
     auto add = [](int col, int row, ObjectType t) {
         nivel.push_back({col * GRID_SIZE, GROUND_Y - (row + 1) * GRID_SIZE, t, false});
     };
@@ -76,7 +76,7 @@ void cargar_mapa_back_on_track() {
     
     // Primera subida con Pad Amarillo
     add(22, 0, OBJ_BLOCK); add(23, 0, OBJ_BLOCK);
-    add(23, 1, OBJ_PAD); // Pad encima del bloque
+    add(23, 1, OBJ_PAD);
     
     // Plataforma alta tras el pad
     add(28, 3, OBJ_BLOCK); add(29, 3, OBJ_BLOCK); add(30, 3, OBJ_BLOCK);
@@ -113,7 +113,6 @@ void reiniciar_nivel() {
     }
 }
 
-// Comprobación simple de colisión AABB
 bool hayColision(float ax, float ay, float aw, float ah, float bx, float by, float bw, float bh) {
     return (ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by);
 }
@@ -126,17 +125,27 @@ int main(int argc, char* argv[]) {
     SDL_Window* window = SDL_CreateWindow("GD - Back on Track", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
     SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 
-    // 1. CARGAR IMÁGENES (Pon estos archivos PNG junto a tu ejecutable)
-    texCubo   = cargarTextura(renderer, "cubo.png");
-    texNave   = cargarTextura(renderer, "nave.png");
-    texBloque = cargarTextura(renderer, "bloque.png");
-    texPincho = cargarTextura(renderer, "pincho.png");
-    texPad    = cargarTextura(renderer, "pad.png");
-    texOrbe   = cargarTextura(renderer, "orbe.png");
-    texPortal = cargarTextura(renderer, "portal.png");
+    // 1. CARGAR TUS CAPAS DEL CUBO DESDE TU CARPETA ICONOS
+    texCubo1 = cargarTextura(renderer, "/storage/emulated/0/iconos/player_01_001.png");
+    texCubo2 = cargarTextura(renderer, "/storage/emulated/0/iconos/player_01_2_001.png");
 
-    // 2. CARGAR MÚSICA (En formato .ogg o .mp3)
-    musicaNivel = Mix_LoadMUS("back_on_track.ogg");
+    // Aplicar colores clásicos (Verde y Cian)
+    if (texCubo1) SDL_SetTextureColorMod(texCubo1, 0, 255, 0);
+    if (texCubo2) SDL_SetTextureColorMod(texCubo2, 0, 210, 255);
+
+    // Texturas opcionales (si las añades en el futuro, cargarán solas)
+    texNave   = cargarTextura(renderer, "/storage/emulated/0/iconos/nave.png");
+    texBloque = cargarTextura(renderer, "/storage/emulated/0/iconos/bloque.png");
+    texPincho = cargarTextura(renderer, "/storage/emulated/0/iconos/pincho.png");
+    texPad    = cargarTextura(renderer, "/storage/emulated/0/iconos/pad.png");
+    texOrbe   = cargarTextura(renderer, "/storage/emulated/0/iconos/orbe.png");
+    texPortal = cargarTextura(renderer, "/storage/emulated/0/iconos/portal.png");
+
+    // 2. CARGAR MÚSICA (Asegúrate de que el nombre coincida con tu archivo)
+    musicaNivel = Mix_LoadMUS("/storage/emulated/0/back_on_track.ogg");
+    if (!musicaNivel) {
+        musicaNivel = Mix_LoadMUS("/storage/emulated/0/back_on_track.mp3");
+    }
 
     cargar_mapa_back_on_track();
     reiniciar_nivel();
@@ -165,7 +174,6 @@ int main(int argc, char* argv[]) {
 
         // --- FÍSICAS DEL JUGADOR ---
         if (!isShipMode) {
-            // MODO CUBO
             if (holdingJump && isGrounded) {
                 playerVelY = JUMP_FORCE;
                 isGrounded = false;
@@ -177,18 +185,15 @@ int main(int argc, char* argv[]) {
                 playerAngle += ROTATION_SPEED;
             }
         } else {
-            // MODO NAVE
             if (holdingJump) playerVelY -= 0.75f;
             else playerVelY += 0.65f;
 
-            // Limitar velocidad vertical de la nave
             if (playerVelY < -9.0f) playerVelY = -9.0f;
             if (playerVelY > 9.0f) playerVelY = 9.0f;
 
             playerY += playerVelY;
-            playerAngle = playerVelY * 2.5f; // Inclinar nave según dirección
+            playerAngle = playerVelY * 2.5f;
 
-            // Techo en modo nave
             if (playerY < 50.0f) {
                 playerY = 50.0f;
                 playerVelY = 0.0f;
@@ -209,11 +214,9 @@ int main(int argc, char* argv[]) {
 
         // --- COLISIONES CON OBJETOS DEL NIVEL ---
         for (auto& obj : nivel) {
-            // Optimización: ignorar objetos lejos de la pantalla
             if (obj.x < worldPlayerX - 200 || obj.x > worldPlayerX + 200) continue;
 
             if (obj.type == OBJ_SPIKE) {
-                // Hitbox más pequeña y justa para el pincho
                 if (hayColision(worldPlayerX + 12, playerY + 12, GRID_SIZE - 24, GRID_SIZE - 24,
                                 obj.x + 18, obj.y + 18, GRID_SIZE - 36, GRID_SIZE - 24)) {
                     reiniciar_nivel();
@@ -222,14 +225,12 @@ int main(int argc, char* argv[]) {
             }
             else if (obj.type == OBJ_BLOCK) {
                 if (hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y, GRID_SIZE, GRID_SIZE)) {
-                    // Si cae por encima del bloque, aterriza seguro
                     if (playerVelY >= 0 && (playerY + GRID_SIZE - playerVelY) <= obj.y + 15) {
                         playerY = obj.y - GRID_SIZE;
                         playerVelY = 0.0f;
                         isGrounded = true;
                         if (!isShipMode) playerAngle = std::round(playerAngle / 90.0f) * 90.0f;
                     } else if (!isShipMode) {
-                        // Choque frontal contra pared -> reinicia
                         reiniciar_nivel();
                         break;
                     }
@@ -243,7 +244,6 @@ int main(int argc, char* argv[]) {
                 }
             }
             else if (obj.type == OBJ_ORB && !obj.triggered && justPressedJump) {
-                // Área un poco más amplia para que el orbe sea cómodo de pulsar
                 if (hayColision(worldPlayerX - 10, playerY - 10, GRID_SIZE + 20, GRID_SIZE + 20,
                                 obj.x, obj.y, GRID_SIZE, GRID_SIZE)) {
                     playerVelY = JUMP_FORCE;
@@ -264,58 +264,92 @@ int main(int argc, char* argv[]) {
         }
 
         // --- DIBUJADO EN PANTALLA ---
-        // Fondo azul estilo Back on Track
         SDL_SetRenderDrawColor(renderer, 30, 110, 220, 255);
         SDL_RenderClear(renderer);
 
-        // Suelo
+        // Suelo con línea blanca superior estilo GD
         SDL_SetRenderDrawColor(renderer, 15, 60, 140, 255);
         SDL_Rect groundRect = {0, (int)GROUND_Y, SCREEN_WIDTH, SCREEN_HEIGHT - (int)GROUND_Y};
         SDL_RenderFillRect(renderer, &groundRect);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+        SDL_RenderDrawLine(renderer, 0, (int)GROUND_Y, SCREEN_WIDTH, (int)GROUND_Y);
 
         // Dibujar objetos visibles
         for (const auto& obj : nivel) {
             float screenX = obj.x - cameraX;
-            if (screenX < -GRID_SIZE || screenX > SCREEN_WIDTH) continue;
-
-            SDL_Rect dst = {(int)screenX, (int)obj.y, (int)GRID_SIZE, (int)GRID_SIZE};
-            SDL_Texture* texActual = nullptr;
-
 Usa el código con precaución.
+if (screenX < -GRID_SIZE || screenX > SCREEN_WIDTH) continue;
+SDL_Rect dst = {(int)screenX, (int)obj.y, (int)GRID_SIZE, (int)GRID_SIZE};
+SDL_Texture* texActual = nullptr;
 switch (obj.type) {
-case OBJ_BLOCK: texActual = texBloque; SDL_SetRenderDrawColor(renderer, 20, 20, 40, 255); break;
-case OBJ_SPIKE: texActual = texPincho; SDL_SetRenderDrawColor(renderer, 220, 40, 40, 255); break;
-case OBJ_PAD:   texActual = texPad;    SDL_SetRenderDrawColor(renderer, 255, 220, 0, 255); break;
-case OBJ_ORB:   texActual = texOrbe;   SDL_SetRenderDrawColor(renderer, 255, 240, 50, 255); break;
+case OBJ_BLOCK: texActual = texBloque; break;
+case OBJ_SPIKE: texActual = texPincho; break;
+case OBJ_PAD:   texActual = texPad;    break;
+case OBJ_ORB:   texActual = texOrbe;   break;
 case OBJ_SHIP_PORTAL:
 case OBJ_CUBE_PORTAL:
 texActual = texPortal;
 dst.y -= GRID_SIZE;
 dst.h = GRID_SIZE * 3;
-SDL_SetRenderDrawColor(renderer, obj.type == OBJ_SHIP_PORTAL ? 255 : 50, 80, 200, 255);
 break;
 }
-// Si cargaste la imagen PNG la dibuja; si falta alguna, dibuja un cuadro de color para que no falle
 if (texActual != nullptr) {
 SDL_RenderCopy(renderer, texActual, nullptr, &dst);
 } else {
+// Dibujo geométrico estilo Geometry Dash para los que aún no tienen PNG
+if (obj.type == OBJ_SPIKE) {
+int x1 = dst.x, y1 = dst.y + dst.h;
+int x2 = dst.x + dst.w / 2, y2 = dst.y;
+int x3 = dst.x + dst.w, y3 = dst.y + dst.h;
+SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+SDL_RenderDrawLine(renderer, x1, y1, x2, y2);
+SDL_RenderDrawLine(renderer, x2, y2, x3, y3);
+SDL_RenderDrawLine(renderer, x1, y1, x3, y3);
+}
+else if (obj.type == OBJ_BLOCK) {
+SDL_SetRenderDrawColor(renderer, 10, 15, 35, 255);
+SDL_RenderFillRect(renderer, &dst);
+SDL_SetRenderDrawColor(renderer, 180, 220, 255, 255);
+SDL_RenderDrawRect(renderer, &dst);
+}
+else if (obj.type == OBJ_PAD) {
+SDL_Rect padRect = {dst.x + 8, dst.y + dst.h - 15, dst.w - 16, 15};
+SDL_SetRenderDrawColor(renderer, 255, 230, 0, 255);
+SDL_RenderFillRect(renderer, &padRect);
+}
+else if (obj.type == OBJ_ORB) {
+SDL_Rect orbeOut = {dst.x + 10, dst.y + 10, dst.w - 20, dst.h - 20};
+SDL_SetRenderDrawColor(renderer, 255, 230, 0, 255);
+SDL_RenderDrawRect(renderer, &dst);
+SDL_RenderFillRect(renderer, &orbeOut);
+}
+else {
+SDL_SetRenderDrawColor(renderer, obj.type == OBJ_SHIP_PORTAL ? 255 : 50, 80, 200, 255);
 SDL_RenderFillRect(renderer, &dst);
 }
 }
-// Dibujar Jugador (Cubo o Nave) con rotación
+}
+// Dibujar Jugador
 SDL_Rect playerRect = {(int)playerX, (int)playerY, (int)GRID_SIZE, (int)GRID_SIZE};
-SDL_Texture* texJugador = isShipMode ? texNave : texCubo;
-if (texJugador != nullptr) {
-SDL_RenderCopyEx(renderer, texJugador, nullptr, &playerRect, playerAngle, nullptr, SDL_FLIP_NONE);
+if (!isShipMode && texCubo1 != nullptr) {
+// Dibuja tus dos capas PNG superpuestas con rotación
+SDL_RenderCopyEx(renderer, texCubo1, nullptr, &playerRect, playerAngle, nullptr, SDL_FLIP_NONE);
+if (texCubo2 != nullptr) {
+SDL_RenderCopyEx(renderer, texCubo2, nullptr, &playerRect, playerAngle, nullptr, SDL_FLIP_NONE);
+}
+} else if (isShipMode && texNave != nullptr) {
+SDL_RenderCopyEx(renderer, texNave, nullptr, &playerRect, playerAngle, nullptr, SDL_FLIP_NONE);
 } else {
-SDL_SetRenderDrawColor(renderer, 50, 255, 50, 255);
+// Respaldo si es nave sin PNG o si no encontró la ruta
+SDL_SetRenderDrawColor(renderer, isShipMode ? 255 : 50, isShipMode ? 100 : 255, 50, 255);
 SDL_RenderFillRect(renderer, &playerRect);
 }
 SDL_RenderPresent(renderer);
 }
 // Limpieza
 Mix_FreeMusic(musicaNivel);
-SDL_DestroyTexture(texCubo);
+SDL_DestroyTexture(texCubo1);
+SDL_DestroyTexture(texCubo2);
 SDL_DestroyTexture(texNave);
 SDL_DestroyTexture(texBloque);
 SDL_DestroyTexture(texPincho);
