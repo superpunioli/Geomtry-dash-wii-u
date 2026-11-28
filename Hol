@@ -120,6 +120,7 @@ bool hayColision(float ax, float ay, float aw, float ah, float bx, float by, flo
 int main(int argc, char* argv[]) {
     SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO);
     IMG_Init(IMG_INIT_PNG);
+    Mix_Init(MIX_INIT_MP3 | MIX_INIT_OGG);
     Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048);
 
     SDL_Window* window = SDL_CreateWindow("GD - Back on Track", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
@@ -137,18 +138,15 @@ int main(int argc, char* argv[]) {
     if (texNave1) SDL_SetTextureColorMod(texNave1, 0, 255, 0);
     if (texNave2) SDL_SetTextureColorMod(texNave2, 0, 210, 255);
 
-    // Texturas opcionales para el resto de objetos
+    // Texturas opcionales
     texBloque = cargarTextura(renderer, "/storage/emulated/0/iconos/bloque.png");
     texPincho = cargarTextura(renderer, "/storage/emulated/0/iconos/pincho.png");
     texPad    = cargarTextura(renderer, "/storage/emulated/0/iconos/pad.png");
     texOrbe   = cargarTextura(renderer, "/storage/emulated/0/iconos/orbe.png");
     texPortal = cargarTextura(renderer, "/storage/emulated/0/iconos/portal.png");
 
-    // 2. CARGAR CANCION DE BACK ON TRACK
-    musicaNivel = Mix_LoadMUS("/storage/emulated/0/back_on_track.ogg");
-    if (!musicaNivel) {
-        musicaNivel = Mix_LoadMUS("/storage/emulated/0/back_on_track.mp3");
-    }
+    // 2. CARGAR CANCION DESDE TU CARPETA SONGS
+    musicaNivel = Mix_LoadMUS("/storage/emulated/0/songs/BackOnTrack.mp3");
 
     cargar_mapa_back_on_track();
     reiniciar_nivel();
@@ -285,9 +283,9 @@ int main(int argc, char* argv[]) {
             SDL_Rect dst = {(int)screenX, (int)obj.y, (int)GRID_SIZE, (int)GRID_SIZE};
             SDL_Texture* texActual = nullptr;
 
+            switch (obj.type) {
+                case OBJ_BLOCK: texActual = texBloque; break;
 Usa el código con precaución.
-switch (obj.type) {
-case OBJ_BLOCK: texActual = texBloque; break;
 case OBJ_SPIKE: texActual = texPincho; break;
 case OBJ_PAD:   texActual = texPad;    break;
 case OBJ_ORB:   texActual = texOrbe;   break;
@@ -366,6 +364,7 @@ SDL_DestroyTexture(texPortal);
 SDL_DestroyRenderer(renderer);
 SDL_DestroyWindow(window);
 Mix_CloseAudio();
+Mix_Quit();
 IMG_Quit();
 SDL_Quit();
 return 0;
