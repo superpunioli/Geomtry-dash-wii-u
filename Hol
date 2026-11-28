@@ -12,7 +12,7 @@
 const int SCREEN_WIDTH = 1280;
 const int SCREEN_HEIGHT = 720;
 const float GROUND_Y = 550.0f;
-const float GRID_SIZE = 60.0f; // En GD oficial 1 bloque = 30 unidades (escala x2)
+const float GRID_SIZE = 60.0f;
 
 // --- FISICAS (60 FPS) ---
 const float MOVE_SPEED = 10.4f;
@@ -73,7 +73,7 @@ std::vector<unsigned char> base64_decode(const std::string& in) {
     std::string chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::vector<int> T(256, -1);
     for (int i = 0; i < 64; i++) T[chars[i]] = i;
-    T['-'] = 62; // Soporte URL-safe de RobTop
+    T['-'] = 62;
     T['_'] = 63;
 
     std::vector<unsigned char> out;
@@ -90,18 +90,17 @@ std::vector<unsigned char> base64_decode(const std::string& in) {
     return out;
 }
 
-// --- DESCOMPRESOR ZLIB / GZIP ---
+// --- DESCOMPRESOR ZLIB / RAW DEFLATE ---
 std::string descomprimir_gmd(const std::vector<unsigned char>& comprimido) {
     if (comprimido.empty()) return "";
     z_stream strm{};
     strm.next_in = (Bytef*)comprimido.data();
     strm.avail_in = comprimido.size();
 
-    // 16 + MAX_WBITS permite leer tanto zlib como gzip automaticamente
-    if (inflateInit2(&strm, 16 + MAX_WBITS) != Z_OK) return "";
+    if (inflateInit2(&strm, -MAX_WBITS) != Z_OK) return "";
 
     std::string salida;
-    char buffer[32768];
+    char buffer;
     int ret;
     do {
         strm.next_out = (Bytef*)buffer;
@@ -125,7 +124,6 @@ bool cargar_nivel_gmd(const char* rutaArchivo) {
     ss << file.rdbuf();
     std::string contenido = ss.str();
 
-    // Si tiene etiquetas XML (<k>k4</k><s>...</s>), extraer la cadena interna
     size_t posK4 = contenido.find("<k>k4</k>");
     if (posK4 != std::string::npos) {
         size_t sStart = contenido.find("<s>", posK4);
@@ -135,7 +133,6 @@ bool cargar_nivel_gmd(const char* rutaArchivo) {
         }
     }
 
-    // Descomprimir si viene en Base64 + Zlib/Gzip
     std::string datosNivel = contenido;
     if (contenido.find(';') == std::string::npos) {
         auto bytes = base64_decode(contenido);
@@ -148,7 +145,6 @@ bool cargar_nivel_gmd(const char* rutaArchivo) {
     std::stringstream objStream(datosNivel);
     std::string item;
 
-    // Leer cada objeto separado por ';'
     while (std::getline(objStream, item, ';')) {
         if (item.empty()) continue;
 
@@ -158,20 +154,21 @@ bool cargar_nivel_gmd(const char* rutaArchivo) {
         float gdX = 0.0f, gdY = 0.0f;
 
         while (std::getline(propStream, claveStr, ',') && std::getline(propStream, valorStr, ',')) {
-            int clave = std::stoi(claveStr);
-            if (clave == 1) objID = std::stoi(valorStr);
-            else if (clave == 2) gdX = std::stof(valorStr);
-            else if (clave == 3) gdY = std::stof(valorStr);
+            int clave = 0;
+            try { clave = std::stoi(claveStr); } catch (...) { continue; }
+            try {
+                if (clave == 1) objID = std::stoi(valorStr);
+                else if (clave == 2) gdX = std::stof(valorStr);
+                else if (clave == 3) gdY = std::stof(valorStr);
+            } catch (...) { continue; }
         }
 
-        if (objID == 0) continue;
+        if (objID <= 0) continue;
 
-        // Convertir coordenadas de GD (30px/bloque) a nuestro motor (60px/bloque)
-        // En GD el suelo empieza en Y = 15 (centro del primer bloque)
         float worldX = gdX * 2.0f;
-        float worldY = GROUND_Y - ((gdY + 15.0f) * 2.0f);
+        float worldY = GROUND_Y - (gdY * 2.0f);
+        if (worldY > GROUND_Y - GRID_SIZE) worldY = GROUND_Y - GRID_SIZE;
 
-        // Mapear los IDs oficiales de Geometry Dash
         if (objID == 8 || objID == 39 || objID == 103) {
             nivel.push_back({worldX, worldY, OBJ_SPIKE, false});
         } else if (objID == 35 || objID == 140) {
@@ -182,7 +179,7 @@ bool cargar_nivel_gmd(const char* rutaArchivo) {
             nivel.push_back({worldX, worldY, OBJ_SHIP_PORTAL, false});
         } else if (objID == 12) {
             nivel.push_back({worldX, worldY, OBJ_CUBE_PORTAL, false});
-        } else if (objID == 1 || objID == 2 || objID == 3 || objID == 4 || objID == 5 || objID == 6 || objID == 7 || objID == 40) {
+        } else {
             nivel.push_back({worldX, worldY, OBJ_BLOCK, false});
         }
     }
@@ -239,9 +236,8 @@ int main(int argc, char* argv[]) {
     // 2. CARGAR MUSICA
     musicaNivel = Mix_LoadMUS("/storage/emulated/0/songs/BackOnTrack.mp3");
 
-    // 3. CARGAR EL ARCHIVO .GMD DESCARGADO
-    if (!cargar_nivel_gmd("/storage/emulated/0/Download/BackOnTrack.gmd")) {
-        // Nivel de respaldo si no encuentra el .gmd en Download
+    // 3. CARGAR EL ARCHIVO .GMD DESDE TU CARPETA NIVELES
+    if (!cargar_nivel_gmd("/storage/emulated/0/niveles/BackOnTrack.gmd.txt")) {
         nivel.push_back({15 * GRID_SIZE, GROUND_Y - GRID_SIZE, OBJ_SPIKE, false});
     }
 
@@ -297,21 +293,23 @@ int main(int argc, char* argv[]) {
             }
         }
 
-Usa el código con precaución.
-// Suelo principal
-if (playerY >= GROUND_Y - GRID_SIZE) {
-playerY = GROUND_Y - GRID_SIZE;
-playerVelY = 0.0f;
-isGrounded = true;
-if (!isShipMode) {
-playerAngle = std::round(playerAngle / 90.0f) * 90.0f;
-}
-} else {
-isGrounded = false;
-}
-// --- COLISIONES ---
-for (auto& obj : nivel) {
-if (obj.x < worldPlayerX - 200 || obj.x > worldPlayerX + 200) continue;
+        // Suelo principal
+        if (playerY >= GROUND_Y - GRID_SIZE) {
+            playerY = GROUND_Y - GRID_SIZE;
+            playerVelY = 0.0f;
+            isGrounded = true;
+            if (!isShipMode) {
+                playerAngle = std::round(playerAngle / 90.0f) * 90.0f;
+            }
+        } else {
+            isGrounded = false;
+        }
+
+        // --- COLISIONES ---
+        for (auto& obj : nivel) {
+            if (obj.x < worldPlayerX - 200 || obj.x > worldPlayerX + 200) continue;
+
+
 if (obj.type == OBJ_SPIKE) {
 if (hayColision(worldPlayerX + 12, playerY + 12, GRID_SIZE - 24, GRID_SIZE - 24,
 obj.x + 18, obj.y + 18, GRID_SIZE - 36, GRID_SIZE - 24)) {
