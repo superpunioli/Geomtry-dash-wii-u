@@ -1,5 +1,237 @@
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_image.h>
+#include <vector>
+#include <cmath>
+#include <string>
+
+const int SCREEN_WIDTH = 1280;
+const int SCREEN_HEIGHT = 720;
+
+enum class ObstacleType {
+    BLOCK,
+    SPIKE
+};
+
+struct Obstacle {
+    float x, y;
+    float w = 50.0f;
+    float h = 50.0f;
+    ObstacleType type;
+
+    // Caja de colisión exacta para bloques y reducida (justa) para pinchos
+    SDL_Rect getHitbox() const {
+        if (type == ObstacleType::SPIKE) {
+            return {
+                static_cast<int>(x + w * 0.35f),
+                static_cast<int>(y + h * 0.30f),
+                static_cast<int>(w * 0.30f),
+                static_cast<int>(h * 0.50f)
+            };
+        }
+        return { static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h) };
+    }
+};
+
+// Función auxiliar para cargar PNG como textura de GPU
+SDL_Texture* loadTexture(const std::string& path, SDL_Renderer* renderer) {
+    SDL_Surface* surface = IMG_Load(path.c_str());
+    if (!surface) {
+        SDL_Log("Error cargando %s: %s", path.c_str(), IMG_GetError());
+        return nullptr;
+    }
+    SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
+    SDL_FreeSurface(surface);
+    return texture;
+}
+
+int main(int argc, char* argv[]) {
+    SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER);
+    IMG_Init(IMG_INIT_PNG);
+
+    SDL_Window* window = SDL_CreateWindow("GD Wii U", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+
+    // Cargar texturas PNG una sola vez (en Wii U usa ruta "romfs:/player.png" si empaquetas assets)
+    SDL_Texture* texPlayer = loadTexture("player.png", renderer);
+    SDL_Texture* texBlock  = loadTexture("block.png", renderer);
+    SDL_Texture* texSpike  = loadTexture("spike.png", renderer);
+
+    // Estado del jugador
+    float playerX = 200.0f;
+    float playerY = 500.0f;
+    const float playerSize = 50.0f;
+    float velocityY = 0.0f;
+    float rotation = 0.0f;
+    bool isGrounded = true;
+
+    const float gravity = 0.85f;
+    const float jumpForce = -15.5f;
+    const float speedX = 7.5f;
+    const float groundY = 550.0f;
+
+    // Nivel de prueba con bloques y pinchos
+    std::vector<Obstacle> level = {
+        { 600.0f,  500.0f, 50.0f, 50.0f, ObstacleType::SPIKE },
+        { 900.0f,  500.0f, 50.0f, 50.0f, ObstacleType::BLOCK },
+        { 950.0f,  500.0f, 50.0f, 50.0f, ObstacleType::BLOCK },
+        { 1000.0f, 450.0f, 50.0f, 50.0f, ObstacleType::BLOCK },
+        { 1050.0f, 500.0f, 50.0f, 50.0f, ObstacleType::SPIKE },
+        { 1350.0f, 500.0f, 50.0f, 50.0f, ObstacleType::SPIKE },
+        { 1400.0f, 500.0f, 50.0f, 50.0f, ObstacleType::SPIKE }
+    };
+
+    auto resetLevel = [&]() {
+        playerY = groundY - playerSize;
+        velocityY = 0.0f;
+        rotation = 0.0f;
+        isGrounded = true;
+        // Restaurar posiciones originales
+        float startPositions[] = { 600, 900, 950, 1000, 1050, 1350, 1400 };
+        for (size_t i = 0; i < level.size(); ++i) {
+            level[i].x = startPositions[i];
+        }
+    };
+
+    bool running = true;
+    bool jumpHeld = false;
+    SDL_Event event;
+
+    while (running) {
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT) running = false;
+
+            // Detectar pulsación (Touch en Android o Botón A en Wii U)
+            if (event.type == SDL_FINGERDOWN || event.type == SDL_MOUSEBUTTONDOWN ||
+               (event.type == SDL_CONTROLLERBUTTONDOWN && event.cbutton.button == SDL_CONTROLLER_BUTTON_A)) {
+                jumpHeld = true;
+            }
+            if (event.type == SDL_FINGERUP || event.type == SDL_MOUSEBUTTONUP ||
+               (event.type == SDL_CONTROLLERBUTTONUP && event.cbutton.button == SDL_CONTROLLER_BUTTON_A)) {
+                jumpHeld = false;
+            }
+        }
+
+        // Salto continuo si se mantiene pulsado (mecánica clásica de GD)
+        if (jumpHeld && isGrounded) {
+            velocityY = jumpForce;
+            isGrounded = false;
+        }
+
+        // Guardar Y anterior para detectar si aterrizamos desde arriba
+        float prevY = playerY;
+        velocityY += gravity;
+        playerY += velocityY;
+        isGrounded = false;
+
+        // Colisión con el suelo base
+        if (playerY + playerSize >= groundY) {
+            playerY = groundY - playerSize;
+            velocityY = 0.0f;
+            isGrounded = true;
+        }
+
+        SDL_Rect playerRect = { static_cast<int>(playerX), static_cast<int>(playerY), static_cast<int>(playerSize), static_cast<int>(playerSize) };
+
+        // Mover obstáculos y comprobar colisiones
+        for (auto& obs : level) {
+            obs.x -= speedX;
+            SDL_Rect obsHitbox = obs.getHitbox();
+
+            if (SDL_HasIntersection(&playerRect, &obsHitbox)) {
+                if (obs.type == ObstacleType::SPIKE) {
+                    resetLevel();
+                    break;
+                } else if (obs.type == ObstacleType::BLOCK) {
+                    // Si veníamos cayendo desde encima del bloque, aterrizamos en él
+                    if (prevY + playerSize <= obs.y + 12.0f && velocityY >= 0.0f) {
+                        playerY = obs.y - playerSize;
+                        velocityY = 0.0f;
+                        isGrounded = true;
+                        playerRect.y = static_cast<int>(playerY);
+                    } else {
+                        // Choque frontal contra el bloque = reiniciar
+                        resetLevel();
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Actualizar rotación del cubo
+        if (!isGrounded) {
+            rotation += 6.5f;
+        } else {
+            rotation = std::round(rotation / 90.0f) * 90.0f;
+        }
+
+        // --- RENDERIZADO ---
+        SDL_SetRenderDrawColor(renderer, 35, 85, 200, 255);
+        SDL_RenderClear(renderer);
+
+        // Suelo
+        SDL_SetRenderDrawColor(renderer, 15, 45, 130, 255);
+        SDL_Rect groundRect = { 0, static_cast<int>(groundY), SCREEN_WIDTH, SCREEN_HEIGHT - static_cast<int>(groundY) };
+        SDL_RenderFillRect(renderer, &groundRect);
+
+        // Dibujar obstáculos con sus texturas PNG
+        for (const auto& obs : level) {
+            if (obs.x + obs.w < 0 || obs.x > SCREEN_WIDTH) continue; // No dibujar fuera de pantalla
+
+            SDL_Rect dest = { static_cast<int>(obs.x), static_cast<int>(obs.y), static_cast<int>(obs.w), static_cast<int>(obs.h) };
+            SDL_Texture* currentTex = (obs.type == ObstacleType::BLOCK) ? texBlock : texSpike;
+
+            if (currentTex) {
+                SDL_RenderCopy(renderer, currentTex, nullptr, &dest);
+            } else {
+                // Respaldo de color por si falta el archivo PNG
+                SDL_SetRenderDrawColor(renderer, obs.type == ObstacleType::BLOCK ? 0 : 255, 200, 0, 255);
+                SDL_RenderFillRect(renderer, &dest);
+            }
+        }
+
+        // Dibujar jugador con rotación
+        if (texPlayer) {
+            SDL_RenderCopyEx(renderer, texPlayer, nullptr, &playerRect, rotation, nullptr, SDL_FLIP_NONE);
+        } else {
+            SDL_SetRenderDrawColor(renderer, 50, 230, 50, 255);
+            SDL_RenderFillRect(renderer, &playerRect);
+        }
+
+        SDL_RenderPresent(renderer);
+    }
+
+    SDL_DestroyTexture(texPlayer);
+    SDL_DestroyTexture(texBlock);
+    SDL_DestroyTexture(texSpike);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    IMG_Quit();
+    SDL_Quit();
+
+    return 0;
+}
+Usa el código con precaución.
+
+3. Cómo preparar los PNG y rutas para Wii U
+
+• Tamaño recomendado: Crea tus imágenes (player.png, block.png, spike.png) en 64x64 o 128x128 píxeles con fondo transparente (canal alfa). SDL2 las escalará automáticamente al tamaño de la entidad (50x50).
+• Sistema de archivos en Wii U (romfs): En Wii U no puedes dejar los .png sueltos al lado del ejecutable; debes empaquetarlos dentro del archivo .wuhb. En tu CMakeLists.txt de Wii U solo tienes que añadir la carpeta donde guardes tus imágenes (por ejemplo, una carpeta assets/):cmake
+target_link_libraries(GeometryDashWiiU PRIVATE
+    SDL2::SDL2
+    SDL2::SDL2main
+    SDL2_image::SDL2_image
+)
+
+# Empaqueta la carpeta assets/ dentro del juego de Wii U como "romfs:/"
+wut_create_wuhb(GeometryDashWiiU
+    NAME "Geometry Dash Wii U"
+    ROMFS "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+)
+Usa el código con precaución.
+Y en el código C++, cuando compiles para consola, simplemente cambias la ruta "player.png" por "romfs:/player.png"
+
+#include <SDL2/SDL.h>
+#include <SDL2/SDL_image.h>
 #include <SDL2/SDL_mixer.h>
 #include <vector>
 #include <cmath>
@@ -239,222 +471,55 @@ int main(int argc, char* argv[]) {
                 if (!holdingJump) justPressedJump = true;
                 holdingJump = true;
             }
-            if (e.type == SDL_FINGERUP || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_KEYUP) {
-                holdingJump = false;
-            }
+            if (e.type == SDL_FINGERUP || e.type == SDL_MO
+
+¡Vas súper bien encaminado! Ya tienes estructurada la compatibilidad multiplataforma (#ifdef __WIIU__), las texturas en dos capas con SDL_SetTextureColorMod (igual que los sprites reales de Geometry Dash), la música sincronizada con SDL2_mixer y el mapa completo de Back on Track.
+Como tu código se cortó justo en la lectura de eventos del bucle principal, he completado el resto de la lógica manteniendo exactamente tus variables, nombres y constantes, añadiendo:
+1. Soporte completo para mando de Wii U (SDL_INIT_GAMECONTROLLER y SDL_CONTROLLERBUTTONDOWN / UP para el botón A y + para salir).
+2. Físicas diferenciadas para los 3 modos que definiste: Cubo, Nave (vuelo continuo al mantener pulsado e inclinación según velocidad vertical) y Robot (salto variable según cuánto tiempo mantengas pulsado el botón hasta MAX_ROBOT_FRAMES).
+3. Interacción con Pads, Orbes y Portales (OBJ_PAD, OBJ_ORB, OBJ_SHIP_PORTAL, OBJ_CUBE_PORTAL, OBJ_ROBOT_PORTAL), evitando que los orbes se activen dos veces con obj.triggered.
+4. Cierre limpio en Wii U llamando a romfsExit() al salir.
+Aquí tienes el código completo desde la línea donde se cortó (SDL_Init) hasta el final:
+cpp
+int main(int argc, char* argv[]) {
+    #ifdef __WIIU__
+    romfsInit();
+    #endif
+
+    SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER);
+    IMG_Init(IMG_INIT_PNG);
+    Mix_Init(MIX_INIT_MP3 | MIX_INIT_OGG);
+    Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048);
+
+    SDL_Window* window = SDL_CreateWindow("GD - Back on Track", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+
+    // Abrir mando de Wii U (GamePad / Pro Controller) si está conectado
+    SDL_GameController* controller = nullptr;
+    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+        if (SDL_IsGameController(i)) {
+            controller = SDL_GameControllerOpen(i);
+            break;
         }
+    }
 
-        // --- AVANCE ---
-        cameraX += MOVE_SPEED;
-        float worldPlayerX = cameraX + playerX;
+    // 1. CARGAR CUBO, NAVE Y ROBOT (2 CAPAS)
+    texCubo1  = cargarTextura(renderer, ASSET_PATH "player_01_001.png");
+    texCubo2  = cargarTextura(renderer, ASSET_PATH "player_01_2_001.png");
+    texNave1  = cargarTextura(renderer, ASSET_PATH "ship_01_001.png");
+    texNave2  = cargarTextura(renderer, ASSET_PATH "ship_01_2_001.png");
+    texRobot1 = cargarTextura(renderer, ASSET_PATH "robot_01_001.png");
+    texRobot2 = cargarTextura(renderer, ASSET_PATH "robot_01_2_001.png");
 
-        if (worldPlayerX > 350 * GRID_SIZE) {
-            reiniciar_nivel();
-            continue;
-        }
+    if (texCubo1)  SDL_SetTextureColorMod(texCubo1, 0, 255, 0);
+    if (texCubo2)  SDL_SetTextureColorMod(texCubo2, 0, 210, 255);
+    if (texNave1)  SDL_SetTextureColorMod(texNave1, 0, 255, 0);
+    if (texNave2)  SDL_SetTextureColorMod(texNave2, 0, 210, 255);
+    if (texRobot1) SDL_SetTextureColorMod(texRobot1, 0, 255, 0);
+    if (texRobot2) SDL_SetTextureColorMod(texRobot2, 0, 210, 255);
 
-        // --- FISICAS DEL JUGADOR ---
-        if (isShipMode) {
-            if (holdingJump) {
-                playerVelY -= 0.75f;
-            } else {
-                playerVelY += 0.55f;
-            }
-            if (playerVelY < -9.5f) playerVelY = -9.5f;
-            if (playerVelY > 9.5f)  playerVelY = 9.5f;
-
-            playerY += playerVelY;
-            playerAngle = playerVelY * 3.0f;
-
-            // Techo en modo nave
-            if (playerY < 50.0f) {
-                playerY = 50.0f;
-                playerVelY = 0.0f;
-            }
-        } 
-        else if (isRobotMode) {
-            // 1. Impulso inicial al despegar desde el suelo
-            if (justPressedJump && isGrounded) {
-                playerVelY = JUMP_FORCE * 0.82f;
-                isGrounded = false;
-                robotJumpFrames = MAX_ROBOT_FRAMES;
-            }
-            // 2. Mantener altura mientras sigues pulsando
-            else if (holdingJump && !isGrounded && robotJumpFrames > 0) {
-                playerVelY = JUMP_FORCE * 0.82f;
-                robotJumpFrames--;
-            }
-            // 3. Cortar impulso al soltar el boton
-            else if (!holdingJump) {
-                robotJumpFrames = 0;
-            }
-
-            playerVelY += GRAVITY;
-            playerY += playerVelY;
-            playerAngle = 0.0f;
-        } 
-        else {
-            // MODO CUBO NORMAL
-            if (holdingJump && isGrounded) {
-                playerVelY = JUMP_FORCE;
-Usa el código con precaución.
-isGrounded = false;
-}
-playerVelY += GRAVITY;
-playerY += playerVelY;
-if (!isGrounded) {
-playerAngle += ROTATION_SPEED;
-}
-}
-// --- COLISION CON EL SUELO ---
-isGrounded = false;
-if (playerY >= GROUND_Y - GRID_SIZE) {
-playerY = GROUND_Y - GRID_SIZE;
-playerVelY = 0.0f;
-isGrounded = true;
-robotJumpFrames = 0;
-if (!isShipMode && !isRobotMode) {
-playerAngle = roundf(playerAngle / 90.0f) * 90.0f;
-}
-}
-// --- COLISIONES CON OBJETOS ---
-bool murio = false;
-for (auto& obj : nivel) {
-if (obj.x + GRID_SIZE < worldPlayerX - 100 || obj.x > worldPlayerX + SCREEN_WIDTH) continue;
-if (obj.type == OBJ_BLOCK) {
-if (hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y, GRID_SIZE, GRID_SIZE)) {
-// Aterrizar encima del bloque
-if (playerVelY >= 0 && (playerY + GRID_SIZE - playerVelY) <= obj.y + 15.0f) {
-playerY = obj.y - GRID_SIZE;
-playerVelY = 0.0f;
-isGrounded = true;
-robotJumpFrames = 0;
-if (!isShipMode && !isRobotMode) {
-playerAngle = roundf(playerAngle / 90.0f) * 90.0f;
-}
-} else {
-murio = true;
-}
-}
-}
-else if (obj.type == OBJ_SPIKE) {
-// Hitbox reducida para que sea justa
-if (hayColision(worldPlayerX + 14, playerY + 14, GRID_SIZE - 28, GRID_SIZE - 20, obj.x + 18, obj.y + 18, GRID_SIZE - 36, GRID_SIZE - 24)) {
-murio = true;
-}
-}
-else if (obj.type == OBJ_PAD && !obj.triggered) {
-if (hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y + 30, GRID_SIZE, 30)) {
-playerVelY = PAD_FORCE;
-isGrounded = false;
-robotJumpFrames = 0;
-obj.triggered = true;
-}
-}
-else if (obj.type == OBJ_ORB && !obj.triggered && justPressedJump) {
-if (hayColision(worldPlayerX - 10, playerY - 10, GRID_SIZE + 20, GRID_SIZE + 20, obj.x, obj.y, GRID_SIZE, GRID_SIZE)) {
-playerVelY = JUMP_FORCE;
-isGrounded = false;
-robotJumpFrames = 0;
-obj.triggered = true;
-}
-}
-else if (obj.type == OBJ_SHIP_PORTAL) {
-if (hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y - GRID_SIZE, GRID_SIZE, GRID_SIZE * 3)) {
-isShipMode = true;
-isRobotMode = false;
-}
-}
-else if (obj.type == OBJ_CUBE_PORTAL) {
-if (hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y - GRID_SIZE, GRID_SIZE, GRID_SIZE * 3)) {
-isShipMode = false;
-isRobotMode = false;
-}
-}
-else if (obj.type == OBJ_ROBOT_PORTAL) {
-if (hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y - GRID_SIZE, GRID_SIZE, GRID_SIZE * 3)) {
-isShipMode = false;
-isRobotMode = true;
-robotJumpFrames = 0;
-}
-}
-}
-if (murio) {
-reiniciar_nivel();
-continue;
-}
-// --- RENDERIZADO ---
-SDL_SetRenderDrawColor(renderer, 25, 65, 175, 255);
-SDL_RenderClear(renderer);
-// Suelo
-SDL_Rect rectSuelo = {0, (int)GROUND_Y, SCREEN_WIDTH, SCREEN_HEIGHT - (int)GROUND_Y};
-SDL_SetRenderDrawColor(renderer, 15, 40, 120, 255);
-SDL_RenderFillRect(renderer, &rectSuelo);
-SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
-SDL_RenderDrawLine(renderer, 0, (int)GROUND_Y, SCREEN_WIDTH, (int)GROUND_Y);
-// Dibujar objetos del nivel
-for (const auto& obj : nivel) {
-float screenX = obj.x - cameraX;
-if (screenX < -GRID_SIZE || screenX > SCREEN_WIDTH + GRID_SIZE) continue;
-SDL_Rect r = {(int)screenX, (int)obj.y, (int)GRID_SIZE, (int)GRID_SIZE};
-if (obj.type == OBJ_BLOCK) {
-if (texBloque) SDL_RenderCopy(renderer, texBloque, nullptr, &r);
-else { SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255); SDL_RenderFillRect(renderer, &r); }
-}
-else if (obj.type == OBJ_SPIKE) {
-if (texPincho) SDL_RenderCopy(renderer, texPincho, nullptr, &r);
-else { SDL_SetRenderDrawColor(renderer, 255, 50, 50, 255); SDL_RenderFillRect(renderer, &r); }
-}
-else if (obj.type == OBJ_PAD) {
-if (texPad) SDL_RenderCopy(renderer, texPad, nullptr, &r);
-else { SDL_SetRenderDrawColor(renderer, 255, 230, 0, 255); SDL_RenderFillRect(renderer, &r); }
-}
-else if (obj.type == OBJ_ORB) {
-if (texOrbe) SDL_RenderCopy(renderer, texOrbe, nullptr, &r);
-else { SDL_SetRenderDrawColor(renderer, 255, 255, 0, 255); SDL_RenderFillRect(renderer, &r); }
-}
-else if (obj.type == OBJ_SHIP_PORTAL || obj.type == OBJ_CUBE_PORTAL || obj.type == OBJ_ROBOT_PORTAL) {
-SDL_Rect rp = {(int)screenX, (int)(obj.y - GRID_SIZE), (int)GRID_SIZE, (int)(GRID_SIZE * 3)};
-if (texPortal) {
-if (obj.type == OBJ_ROBOT_PORTAL) SDL_SetTextureColorMod(texPortal, 255, 60, 60);
-else if (obj.type == OBJ_SHIP_PORTAL) SDL_SetTextureColorMod(texPortal, 255, 100, 220);
-else SDL_SetTextureColorMod(texPortal, 80, 255, 120);
-SDL_RenderCopy(renderer, texPortal, nullptr, &rp);
-} else {
-if (obj.type == OBJ_ROBOT_PORTAL) SDL_SetRenderDrawColor(renderer, 255, 50, 50, 255);
-else if (obj.type == OBJ_SHIP_PORTAL) SDL_SetRenderDrawColor(renderer, 255, 80, 200, 255);
-else SDL_SetRenderDrawColor(renderer, 50, 255, 100, 255);
-SDL_RenderFillRect(renderer, &rp);
-}
-}
-}
-// Dibujar Jugador (Cubo, Nave o Robot)
-SDL_Rect rectPlayer = {(int)playerX, (int)playerY, (int)GRID_SIZE, (int)GRID_SIZE};
-if (isShipMode) {
-SDL_Rect rectNave = {(int)playerX - 8, (int)playerY, (int)(GRID_SIZE * 1.3f), (int)GRID_SIZE};
-if (texNave1) SDL_RenderCopyEx(renderer, texNave1, nullptr, &rectNave, playerAngle, nullptr, SDL_FLIP_NONE);
-if (texNave2) SDL_RenderCopyEx(renderer, texNave2, nullptr, &rectNave, playerAngle, nullptr, SDL_FLIP_NONE);
-}
-else if (isRobotMode) {
-if (texRobot1) {
-SDL_RenderCopyEx(renderer, texRobot1, nullptr, &rectPlayer, 0.0f, nullptr, SDL_FLIP_NONE);
-if (texRobot2) SDL_RenderCopyEx(renderer, texRobot2, nullptr, &rectPlayer, 0.0f, nullptr, SDL_FLIP_NONE);
-} else {
-// Respaldo visual rojo/verde si aun no tienes robot_01_001.png
-SDL_SetRenderDrawColor(renderer, 255, 70, 70, 255);
-SDL_RenderFillRect(renderer, &rectPlayer);
-}
-}
-else {
-if (texCubo1) SDL_RenderCopyEx(renderer, texCubo1, nullptr, &rectPlayer, playerAngle, nullptr, SDL_FLIP_NONE);
-if (texCubo2) SDL_RenderCopyEx(renderer, texCubo2, nullptr, &rectPlayer, playerAngle, nullptr, SDL_FLIP_NONE);
-}
-SDL_RenderPresent(renderer);
-SDL_Delay(16);
-}
-#ifdef WIIU
-romfsExit();
-#endif
-SDL_Quit();
-return 0;
-}
+    texBloque = cargarTextura(renderer, ASSET_PATH "bloque.png");
+    texPincho = cargarTextura(renderer, ASSET_PATH "pincho.png");
+    texPad    = cargarTextura(renderer, ASSET_PATH "pad.png");
+    texOrbe   = cargarTextura(renderer, ASSET_PATH "orbe.png");
+    texPortal = cargarTextura(renderer, ASSE
