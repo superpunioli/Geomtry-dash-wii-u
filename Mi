@@ -277,3 +277,91 @@ void dibujarHUDyPausa(SDL_Renderer* renderer, float progreso) {
 
     if (isPaused) {
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    if (texCubo1)  SDL_SetTextureColorMod(texCubo1, 0, 255, 0);
+    if (texCubo2)  SDL_SetTextureColorMod(texCubo2, 0, 210, 255);
+    if (texNave1)  SDL_SetTextureColorMod(texNave1, 0, 255, 0);
+    if (texNave2)  SDL_SetTextureColorMod(texNave2, 0, 210, 255);
+    if (texRobot1) SDL_SetTextureColorMod(texRobot1, 0, 255, 0);
+    if (texRobot2) SDL_SetTextureColorMod(texRobot2, 0, 210, 255);
+
+    texBloque = cargarTextura(renderer, ASSET_PATH "bloque.png");
+    texPincho = cargarTextura(renderer, ASSET_PATH "pincho.png");
+    texPad    = cargarTextura(renderer, ASSET_PATH "pad.png");
+    texOrbe   = cargarTextura(renderer, ASSET_PATH "orbe.png");
+
+    texPortalCuboBack  = cargarTextura(renderer, PORTAL_PATH "portal_03_back_001.png");
+    texPortalCuboFront = cargarTextura(renderer, PORTAL_PATH "portal_03_front_001.png");
+    texPortalNaveBack  = cargarTextura(renderer, PORTAL_PATH "portal_04_back_001.png");
+    texPortalNaveFront = cargarTextura(renderer, PORTAL_PATH "portal_04_front_001.png");
+
+    musicaNivel = Mix_LoadMUS(SONG_PATH "BackOnTrack.mp3");
+
+    cargar_mapa_back_on_track();
+    reiniciar_nivel();
+
+    bool running = true;
+    bool holdingJump = false;
+    bool justPressedJump = false;
+
+    while (running) {
+        justPressedJump = false;
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_QUIT) running = false;
+
+            if ((e.type == SDL_KEYDOWN && e.key.repeat == 0 && (e.key.keysym.sym == SDLK_p || e.key.keysym.sym == SDLK_ESCAPE)) ||
+                (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_START)) {
+                alternarPausa();
+                continue;
+            }
+
+            if (e.type == SDL_FINGERDOWN || e.type == SDL_MOUSEBUTTONDOWN) {
+                int tapX = 0, tapY = 0;
+                if (e.type == SDL_FINGERDOWN) {
+                    tapX = (int)(e.tfinger.x * SCREEN_WIDTH);
+                    tapY = (int)(e.tfinger.y * SCREEN_HEIGHT);
+                } else {
+                    tapX = e.button.x;
+                    tapY = e.button.y;
+                }
+
+                if (levelCompleted) {
+                    reiniciar_nivel();
+                    continue;
+                }
+
+                if (isPaused) {
+                    if (puntoEnRect(tapX, tapY, btnResumeRect) || puntoEnRect(tapX, tapY, btnPauseRect)) {
+                        alternarPausa();
+                    } else if (puntoEnRect(tapX, tapY, btnRestartRect)) {
+                        reiniciar_nivel();
+                    }
+                    continue;
+                }
+
+                if (puntoEnRect(tapX, tapY, btnPauseRect)) {
+                    alternarPausa();
+                    continue;
+                }
+
+                if (!holdingJump) justPressedJump = true;
+                holdingJump = true;
+            }
+            else if ((e.type == SDL_KEYDOWN && e.key.repeat == 0) ||
+                     (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_A)) {
+                if (levelCompleted) {
+                    reiniciar_nivel();
+                } else if (isPaused) {
+                    alternarPausa();
+                } else {
+                    if (!holdingJump) justPressedJump = true;
+                    holdingJump = true;
+                }
+            }
+
+            if (e.type == SDL_FINGERUP || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_KEYUP ||
+               (e.type == SDL_CONTROLLERBUTTONUP && e.cbutton.button == SDL_CONTROLLER_BUTTON_A)) {
+                holdingJump = false;
+                robotJumpFrames = 0;
+            }
+        }
