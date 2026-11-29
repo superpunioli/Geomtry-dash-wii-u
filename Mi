@@ -1,3 +1,191 @@
+#include <SDL2/SDL.h>
+#include <SDL2/SDL_image.h>
+#include <SDL2/SDL_mixer.h>
+#include <vector>
+#include <cmath>
+
+#ifdef __WIIU__
+#include <romfs-wiiu.h>
+#define ASSET_PATH "romfs:/"
+#define SONG_PATH  "romfs:/"
+#else
+#define ASSET_PATH "/storage/emulated/0/iconos/"
+#define SONG_PATH  "/storage/emulated/0/songs/"
+#endif
+
+// --- CONFIGURACION GENERAL ---
+const int SCREEN_WIDTH = 1280;
+const int SCREEN_HEIGHT = 720;
+const float GROUND_Y = 550.0f;
+const float GRID_SIZE = 60.0f;
+
+// --- FISICAS (60 FPS) ---
+const float MOVE_SPEED = 10.4f;
+const float GRAVITY = 0.85f;
+const float JUMP_FORCE = -15.5f;
+const float PAD_FORCE = -21.5f;
+const float ROTATION_SPEED = 7.2f;
+
+// --- TIPOS DE OBJETOS ---
+enum ObjectType {
+    OBJ_BLOCK = 1,
+    OBJ_SPIKE = 2,
+    OBJ_PAD = 3,
+    OBJ_ORB = 4,
+    OBJ_SHIP_PORTAL = 5,
+    OBJ_CUBE_PORTAL = 6,
+    OBJ_ROBOT_PORTAL = 7
+};
+
+struct LevelObject {
+    float x, y;
+    ObjectType type;
+    bool triggered = false;
+};
+
+// --- VARIABLES DEL JUGADOR ---
+float playerX = 300.0f;
+float playerY = GROUND_Y - GRID_SIZE;
+float playerVelY = 0.0f;
+float playerAngle = 0.0f;
+bool isGrounded = true;
+bool isShipMode = false;
+bool isRobotMode = false;
+int robotJumpFrames = 0;
+const int MAX_ROBOT_FRAMES = 14;
+float cameraX = 0.0f;
+
+// --- TEXTURAS Y MUSICA ---
+SDL_Texture* texCubo1 = nullptr;
+SDL_Texture* texCubo2 = nullptr;
+SDL_Texture* texNave1 = nullptr;
+SDL_Texture* texNave2 = nullptr;
+SDL_Texture* texRobot1 = nullptr;
+SDL_Texture* texRobot2 = nullptr;
+SDL_Texture* texBloque = nullptr;
+SDL_Texture* texPincho = nullptr;
+SDL_Texture* texPad = nullptr;
+SDL_Texture* texOrbe = nullptr;
+SDL_Texture* texPortal = nullptr;
+Mix_Music* musicaNivel = nullptr;
+
+std::vector<LevelObject> nivel;
+
+SDL_Texture* cargarTextura(SDL_Renderer* renderer, const char* ruta) {
+    SDL_Surface* surf = IMG_Load(ruta);
+    if (!surf) return nullptr;
+    SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer, surf);
+    SDL_FreeSurface(surf);
+    return tex;
+}
+
+// --- MAPA COMPLETO DE BACK ON TRACK (0% A 100%) ---
+void cargar_mapa_back_on_track() {
+    nivel.clear();
+    auto add = [](int col, int row, ObjectType t) {
+        nivel.push_back({col * GRID_SIZE, GROUND_Y - (row + 1) * GRID_SIZE, t, false});
+    };
+
+    // === FASE 1: CUBO INICIAL (0% - 25%) ===
+    add(16, 0, OBJ_SPIKE);
+    add(24, 0, OBJ_SPIKE);
+    
+    // Primer Pad Amarillo y plataformas elevadas
+    add(32, 0, OBJ_BLOCK); add(33, 0, OBJ_BLOCK);
+    add(33, 1, OBJ_PAD);
+    add(38, 3, OBJ_BLOCK); add(39, 3, OBJ_BLOCK); add(40, 3, OBJ_BLOCK);
+    add(44, 2, OBJ_BLOCK); add(45, 2, OBJ_BLOCK);
+    add(49, 1, OBJ_BLOCK); add(50, 1, OBJ_BLOCK);
+
+    // Segundo tramo con Pads en cadena
+    add(58, 0, OBJ_SPIKE); add(59, 0, OBJ_SPIKE);
+    add(66, 0, OBJ_PAD);
+    add(71, 2, OBJ_BLOCK); add(72, 2, OBJ_BLOCK);
+    add(72, 3, OBJ_PAD);
+    add(77, 5, OBJ_BLOCK); add(78, 5, OBJ_BLOCK); add(79, 5, OBJ_BLOCK);
+    add(84, 3, OBJ_BLOCK); add(85, 3, OBJ_BLOCK);
+    add(90, 0, OBJ_SPIKE); add(91, 0, OBJ_SPIKE);
+
+    // === FASE 2: ENTRADA A LA NAVE (25% - 45%) ===
+    add(100, 0, OBJ_SHIP_PORTAL);
+
+    // Pilares superior e inferior de la nave
+    add(110, 0, OBJ_BLOCK); add(110, 1, OBJ_BLOCK);
+    add(116, 6, OBJ_BLOCK); add(116, 7, OBJ_BLOCK);
+    add(122, 0, OBJ_BLOCK); add(122, 1, OBJ_BLOCK); add(122, 2, OBJ_BLOCK);
+    add(128, 5, OBJ_BLOCK); add(128, 6, OBJ_BLOCK); add(128, 7, OBJ_BLOCK);
+    add(135, 0, OBJ_BLOCK); add(135, 1, OBJ_BLOCK);
+    add(135, 6, OBJ_BLOCK); add(135, 7, OBJ_BLOCK);
+    add(143, 2, OBJ_BLOCK); add(144, 2, OBJ_BLOCK);
+    add(151, 5, OBJ_BLOCK); add(152, 5, OBJ_BLOCK);
+
+    // === FASE 3: CUBO CON ORBES Y ESCALERAS (45% - 75%) ===
+    add(162, 0, OBJ_CUBE_PORTAL);
+
+    add(170, 0, OBJ_SPIKE);
+    add(176, 0, OBJ_BLOCK); add(177, 0, OBJ_BLOCK);
+    add(181, 1, OBJ_BLOCK); add(182, 1, OBJ_BLOCK);
+    add(186, 2, OBJ_BLOCK); add(187, 2, OBJ_BLOCK);
+    
+    // Salto con Orbe Amarillo
+    add(192, 2, OBJ_ORB);
+    add(196, 2, OBJ_BLOCK); add(197, 2, OBJ_BLOCK); add(198, 2, OBJ_BLOCK);
+    add(198, 3, OBJ_SPIKE);
+
+    // Doble Orbe
+    add(205, 1, OBJ_ORB);
+    add(210, 2, OBJ_ORB);
+    add(215, 3, OBJ_BLOCK); add(216, 3, OBJ_BLOCK);
+    add(221, 1, OBJ_BLOCK); add(222, 1, OBJ_BLOCK);
+    add(222, 2, OBJ_PAD);
+    add(228, 4, OBJ_BLOCK); add(229, 4, OBJ_BLOCK); add(230, 4, OBJ_BLOCK);
+
+    // === FASE 4: SEGUNDA NAVE FINAL (75% - 90%) ===
+    add(240, 0, OBJ_SHIP_PORTAL);
+
+    add(248, 0, OBJ_BLOCK); add(248, 1, OBJ_BLOCK); add(248, 2, OBJ_BLOCK);
+    add(255, 5, OBJ_BLOCK); add(255, 6, OBJ_BLOCK); add(255, 7, OBJ_BLOCK);
+    add(262, 1, OBJ_BLOCK); add(263, 1, OBJ_BLOCK);
+    add(269, 4, OBJ_BLOCK); add(270, 4, OBJ_BLOCK);
+    add(276, 0, OBJ_BLOCK); add(276, 1, OBJ_BLOCK);
+    add(276, 6, OBJ_BLOCK); add(276, 7, OBJ_BLOCK);
+
+    // === FASE 5: RECTA FINAL CUBO (90% - 100%) ===
+    add(286, 0, OBJ_CUBE_PORTAL);
+
+    add(294, 0, OBJ_SPIKE); add(295, 0, OBJ_SPIKE);
+    add(302, 0, OBJ_PAD);
+    add(307, 2, OBJ_BLOCK); add(308, 2, OBJ_BLOCK);
+    add(312, 3, OBJ_ORB);
+    add(317, 4, OBJ_BLOCK); add(318, 4, OBJ_BLOCK); add(319, 4, OBJ_BLOCK);
+    add(326, 0, OBJ_SPIKE); add(327, 0, OBJ_SPIKE);
+    add(335, 0, OBJ_PAD);
+    // Portal final (meta)
+    add(345, 0, OBJ_CUBE_PORTAL);
+}
+
+void reiniciar_nivel() {
+    cameraX = 0.0f;
+    playerY = GROUND_Y - GRID_SIZE;
+    playerVelY = 0.0f;
+    playerAngle = 0.0f;
+    isGrounded = true;
+    isShipMode = false;
+    isRobotMode = false;
+    robotJumpFrames = 0;
+
+    for (auto& obj : nivel) obj.triggered = false;
+
+    if (musicaNivel != nullptr) {
+        Mix_RewindMusic();
+        Mix_PlayMusic(musicaNivel, 0);
+    }
+}
+
+bool hayColision(float ax, float ay, float aw, float ah, float bx, float by, float bw, float bh) {
+    return (ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by);
+}
+
 int main(int argc, char* argv[]) {
     #ifdef __WIIU__
     romfsInit();
@@ -93,138 +281,126 @@ int main(int argc, char* argv[]) {
             // Modo Robot: salto inicial + impulso extra mientras se mantiene pulsado
             if (isGrounded && holdingJump) {
                 playerVelY = JUMP_FORCE * 0.75f;
-                isGrounded = false;
-                robotJumpFrames = 1;
-            } else if (holdingJump && robotJumpFrames > 0 && robotJumpFrames < MAX_ROBOT_FRAMES) {
-                playerVelY -= 0.65f;
-                robotJumpFrames++;
-            }
-            playerVelY += GRAVITY;
-        } else {
-            // Modo Cubo clásico
-            if (isGrounded && holdingJump) {
-                playerVelY = JUMP_FORCE;
-                isGrounded = false;
-            }
-            playerVelY += GRAVITY;
-        }
-
-        float prevPlayerY = playerY;
-        playerY += playerVelY;
-        isGrounded = false;
-
-        // --- 2. LÍMITES DEL SUELO Y TECHO (NAVE) ---
-        if (playerY + GRID_SIZE >= GROUND_Y) {
-            playerY = GROUND_Y - GRID_SIZE;
-            playerVelY = 0.0f;
-            isGrounded = true;
-        }
-        if (isShipMode && playerY < 50.0f) {
-            playerY = 50.0f;
-            if (playerVelY < 0.0f) playerVelY = 0.0f;
-        }
-
-        // --- 3. COLISIONES CON OBJETOS DEL NIVEL ---
-        for (auto& obj : nivel) {
-            // Optimización: ignorar objetos lejanos fuera de pantalla
-            if (obj.x < worldPlayerX - 200.0f || obj.x > worldPlayerX + 200.0f) continue;
-
-            if (obj.type == OBJ_BLOCK) {
-                if (hayColision(worldPlayerX + 4, playerY + 4, GRID_SIZE - 8, GRID_SIZE - 8, obj.x, obj.y, GRID_SIZE, GRID_SIZE)) {
-                    // Aterrizar encima del bloque
-                    if (prevPlayerY + GRID_SIZE <= obj.y + 16.0f && playerVelY >= 0.0f) {
-                        playerY = obj.y - GRID_SIZE;
-                        playerVelY = 0.0f;
-                        isGrounded = true;
-                    }
-                    // En modo nave también se puede rozar el techo de un bloque sin morir
-                    else if (isShipMode && prevPlayerY >= obj.y + GRID_SIZE - 16.0f && playerVelY <= 0.0f) {
-                        playerY = obj.y + GRID_SIZE;
-                        playerVelY = 0.0f;
-                    }
-                    // Choque frontal = reinicio
-                    else {
-                        reiniciar_nivel();
-                        break;
-                    }
-                }
-            }
-            else if (obj.type == OBJ_SPIKE) {
-                // Hitbox reducida para el pincho (justa para el jugador)
-                float sx = obj.x + GRID_SIZE * 0.32f;
-                float sy = obj.y + GRID_SIZE * 0.30f;
-                float sw = GRID_SIZE * 0.36f;
-                float sh = GRID_SIZE * 0.55f;
-
-                if (hayColision(worldPlayerX + 6, playerY + 6, GRID_SIZE - 12, GRID_SIZE - 12, sx, sy, sw, sh)) {
-                    reiniciar_nivel();
-                    break;
-                }
-            }
-            else if (obj.type == OBJ_PAD) {
-                // El pad está en la parte baja de su celda
-                if (!obj.triggered && hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y + GRID_SIZE * 0.65f, GRID_SIZE, GRID_SIZE * 0.35f)) {
-                    playerVelY = PAD_FORCE;
-                    isGrounded = false;
-                    obj.triggered = true;
-                }
-            }
-            else if (obj.type == OBJ_ORB) {
-                // El orbe requiere pulsar justo al pasar por encima
-                if (!obj.triggered && justPressedJump && hayColision(worldPlayerX - 15, playerY - 15, GRID_SIZE + 30, GRID_SIZE + 30, obj.x, obj.y, GRID_SIZE, GRID_SIZE)) {
-                    playerVelY = JUMP_FORCE * 1.05f;
-                    isGrounded = false;
-                    obj.triggered = true;
-                    justPressedJump = false; // Consumir pulsación
-                }
-            }
-            else if (obj.type == OBJ_SHIP_PORTAL || obj.type == OBJ_CUBE_PORTAL || obj.type == OBJ_ROBOT_PORTAL) {
-                // Los portales suelen medir 3 bloques de alto
-                if (!obj.triggered && hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y - GRID_SIZE * 2, GRID_SIZE, GRID_SIZE * 3)) {
-                    obj.triggered = true;
-                    isShipMode  = (obj.type == OBJ_SHIP_PORTAL);
-                    isRobotMode = (obj.type == OBJ_ROBOT_PORTAL);
-                    playerAngle = 0.0f;
-                }
-            }
-        }
-
-        // --- 4. ROTACIÓN DEL JUGADOR ---
-        if (isShipMode) {
-            playerAngle = playerVelY * 2.8f; // Se inclina según sube o baja
-        } else if (isRobotMode) {
-            playerAngle = 0.0f; // El robot no gira al saltar
-        } else {
-            if (!isGrounded) {
-                playerAngle += ROTATION_SPEED;
-            } else {
-                playerAngle = std::round(playerAngle / 90.0f) * 90.0f;
-            }
-        }
-
-        // --- 5. RENDERIZADO ---
-        SDL_SetRenderDrawColor(renderer, 30, 80, 210, 255); // Fondo azul Back on Track
-        SDL_RenderClear(renderer);
-
-        // Suelo
-        SDL_SetRenderDrawColor(renderer, 15, 45, 140, 255);
-        SDL_Rect groundRect = { 0, static_cast<int>(GROUND_Y), SCREEN_WIDTH, SCREEN_HEIGHT - static_cast<int>(GROUND_Y) };
-        SDL_RenderFillRect(renderer, &groundRect);
-
-        // Línea blanca superior del suelo
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
-        SDL_RenderDrawLine(renderer, 0, static_cast<int>(GROUND_Y), SCREEN_WIDTH, static_cast<int>(GROUND_Y));
-
-        // Dibujar objetos visibles
-        for (const auto& obj : nivel) {
-            float screenX = obj.x - cameraX;
-            if (screenX + GRID_SIZE < -100 || screenX > SCREEN_WIDTH + 100) continue;
-
-            SDL_Rect dest = { static_cast<int>(screenX), static_cast<int>(obj.y), static_cast<int>(GRID_SIZE), static_cast<int>(GRID_SIZE) };
-            SDL_Texture* tex = nullptr;
-
-            switch (obj.type) {
 Usa el código con precaución.
+isGrounded = false;
+robotJumpFrames = 1;
+} else if (holdingJump && robotJumpFrames > 0 && robotJumpFrames < MAX_ROBOT_FRAMES) {
+playerVelY -= 0.65f;
+robotJumpFrames++;
+}
+playerVelY += GRAVITY;
+} else {
+// Modo Cubo clásico
+if (isGrounded && holdingJump) {
+playerVelY = JUMP_FORCE;
+isGrounded = false;
+}
+playerVelY += GRAVITY;
+}
+float prevPlayerY = playerY;
+playerY += playerVelY;
+isGrounded = false;
+// --- 2. LÍMITES DEL SUELO Y TECHO (NAVE) ---
+if (playerY + GRID_SIZE >= GROUND_Y) {
+playerY = GROUND_Y - GRID_SIZE;
+playerVelY = 0.0f;
+isGrounded = true;
+}
+if (isShipMode && playerY < 50.0f) {
+playerY = 50.0f;
+if (playerVelY < 0.0f) playerVelY = 0.0f;
+}
+// --- 3. COLISIONES CON OBJETOS DEL NIVEL ---
+for (auto& obj : nivel) {
+// Optimización: ignorar objetos lejanos fuera de pantalla
+if (obj.x < worldPlayerX - 200.0f || obj.x > worldPlayerX + 200.0f) continue;
+if (obj.type == OBJ_BLOCK) {
+if (hayColision(worldPlayerX + 4, playerY + 4, GRID_SIZE - 8, GRID_SIZE - 8, obj.x, obj.y, GRID_SIZE, GRID_SIZE)) {
+// Aterrizar encima del bloque
+if (prevPlayerY + GRID_SIZE <= obj.y + 16.0f && playerVelY >= 0.0f) {
+playerY = obj.y - GRID_SIZE;
+playerVelY = 0.0f;
+isGrounded = true;
+}
+// En modo nave también se puede rozar el techo de un bloque sin morir
+else if (isShipMode && prevPlayerY >= obj.y + GRID_SIZE - 16.0f && playerVelY <= 0.0f) {
+playerY = obj.y + GRID_SIZE;
+playerVelY = 0.0f;
+}
+// Choque frontal = reinicio
+else {
+reiniciar_nivel();
+break;
+}
+}
+}
+else if (obj.type == OBJ_SPIKE) {
+// Hitbox reducida para el pincho (justa para el jugador)
+float sx = obj.x + GRID_SIZE * 0.32f;
+float sy = obj.y + GRID_SIZE * 0.30f;
+float sw = GRID_SIZE * 0.36f;
+float sh = GRID_SIZE * 0.55f;
+if (hayColision(worldPlayerX + 6, playerY + 6, GRID_SIZE - 12, GRID_SIZE - 12, sx, sy, sw, sh)) {
+reiniciar_nivel();
+break;
+}
+}
+else if (obj.type == OBJ_PAD) {
+// El pad está en la parte baja de su celda
+if (!obj.triggered && hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y + GRID_SIZE * 0.65f, GRID_SIZE, GRID_SIZE * 0.35f)) {
+playerVelY = PAD_FORCE;
+isGrounded = false;
+obj.triggered = true;
+}
+}
+else if (obj.type == OBJ_ORB) {
+// El orbe requiere pulsar justo al pasar por encima
+if (!obj.triggered && justPressedJump && hayColision(worldPlayerX - 15, playerY - 15, GRID_SIZE + 30, GRID_SIZE + 30, obj.x, obj.y, GRID_SIZE, GRID_SIZE)) {
+playerVelY = JUMP_FORCE * 1.05f;
+isGrounded = false;
+obj.triggered = true;
+justPressedJump = false; // Consumir pulsación
+}
+}
+else if (obj.type == OBJ_SHIP_PORTAL || obj.type == OBJ_CUBE_PORTAL || obj.type == OBJ_ROBOT_PORTAL) {
+// Los portales suelen medir 3 bloques de alto
+if (!obj.triggered && hayColision(worldPlayerX, playerY, GRID_SIZE, GRID_SIZE, obj.x, obj.y - GRID_SIZE * 2, GRID_SIZE, GRID_SIZE * 3)) {
+obj.triggered = true;
+isShipMode  = (obj.type == OBJ_SHIP_PORTAL);
+isRobotMode = (obj.type == OBJ_ROBOT_PORTAL);
+playerAngle = 0.0f;
+}
+}
+}
+// --- 4. ROTACIÓN DEL JUGADOR ---
+if (isShipMode) {
+playerAngle = playerVelY * 2.8f; // Se inclina según sube o baja
+} else if (isRobotMode) {
+playerAngle = 0.0f; // El robot no gira al saltar
+} else {
+if (!isGrounded) {
+playerAngle += ROTATION_SPEED;
+} else {
+playerAngle = std::round(playerAngle / 90.0f) * 90.0f;
+}
+}
+// --- 5. RENDERIZADO ---
+SDL_SetRenderDrawColor(renderer, 30, 80, 210, 255); // Fondo azul Back on Track
+SDL_RenderClear(renderer);
+// Suelo
+SDL_SetRenderDrawColor(renderer, 15, 45, 140, 255);
+SDL_Rect groundRect = { 0, static_cast(GROUND_Y), SCREEN_WIDTH, SCREEN_HEIGHT - static_cast(GROUND_Y) };
+SDL_RenderFillRect(renderer, &groundRect);
+// Línea blanca superior del suelo
+SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+SDL_RenderDrawLine(renderer, 0, static_cast(GROUND_Y), SCREEN_WIDTH, static_cast(GROUND_Y));
+// Dibujar objetos visibles
+for (const auto& obj : nivel) {
+float screenX = obj.x - cameraX;
+if (screenX + GRID_SIZE < -100 || screenX > SCREEN_WIDTH + 100) continue;
+SDL_Rect dest = { static_cast(screenX), static_cast(obj.y), static_cast(GRID_SIZE), static_cast(GRID_SIZE) };
+SDL_Texture* tex = nullptr;
+switch (obj.type) {
 case OBJ_BLOCK: tex = texBloque; break;
 case OBJ_SPIKE: tex = texPincho; break;
 case OBJ_PAD:   tex = texPad;    break;
